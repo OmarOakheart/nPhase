@@ -84,11 +84,17 @@ def render_summary(items: list) -> str:
     lines.extend(
         [
             "",
-            "Contiguity & coverage plots (`SaCe_Chr2_phasedVis.png`, `SaCe_Chr2_coverageVis.png`) "
+            "2-row comparison plots — **Golden (top) vs Actual (bottom)** — "
+            "(`SaCe_Chr2_phasedVis.png`, `SaCe_Chr2_coverageVis.png`) "
             "are in the `phasing-plots` artifact.",
-            "",
         ]
     )
+    if not all_match_golden:
+        lines.append(
+            "If approved as the new gold standard, update the golden baseline with "
+            "`NPHASE_UPDATE_GOLDEN=1 pytest tests/test_algorithm_regression.py`."
+        )
+    lines.append("")
     return "\n".join(lines)
 
 

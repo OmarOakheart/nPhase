@@ -1,11 +1,27 @@
 import gzip
 import hashlib
+import io
 import json
 import os
 import shutil
 import sys
 from collections import defaultdict
 from pathlib import Path
+
+import pandas as pd
+from plotnine import (
+    aes,
+    element_blank,
+    facet_grid,
+    geom_line,
+    geom_segment,
+    ggplot,
+    ggsave,
+    ggtitle,
+    theme,
+    xlab,
+    ylab,
+)
 
 from bin import nPhasePipelineFunctions as nPhaseFunctions
 from bin.nPhase import nPhase
@@ -58,6 +74,117 @@ def _canonical_digest(path: Path) -> dict:
         lines = sorted(line.rstrip("\n") for line in fh if line.strip())
     digest = hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
     return {"sha256": digest, "rows": len(lines)}
+
+
+def _canonical_phased_simple_lines(path: Path) -> list[str]:
+    lines = []
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            stripped = line.rstrip("\r\n")
+            if stripped:
+                lines.append(stripped)
+    lines.sort(key=lambda ln: ((p := ln.split("\t"))[3], p[0], int(p[1]), int(p[2])))
+    return lines
+
+
+def _canonical_cov_vis_lines(path: Path) -> list[str]:
+    lines = []
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            stripped = line.rstrip("\r\n")
+            if stripped:
+                lines.append(stripped)
+    lines.sort(key=lambda ln: ((p := ln.split("\t"))[1], p[0], float(p[2])))
+    return lines
+
+
+def _load_phased_simple_df(lines: list[str], run_label: str) -> pd.DataFrame:
+    df = pd.read_csv(
+        io.StringIO("\n".join(lines)),
+        sep="\t",
+        header=None,
+        names=["contigName", "startPos", "endPos", "chr", "yValue"],
+    )
+    df["run"] = run_label
+    return df
+
+
+def _load_cov_vis_df(lines: list[str], run_label: str) -> pd.DataFrame:
+    df = pd.read_csv(
+        io.StringIO("\n".join(lines)),
+        sep="\t",
+        header=None,
+        names=["haplotigName", "chr", "pos", "coverage"],
+        na_values="NA",
+    )
+    df["run"] = run_label
+    return df
+
+
+def _write_golden(path: Path, data: dict) -> None:
+    payload = json.dumps(data, indent=2).encode("utf-8")
+    with open(path, "wb") as raw_fh, gzip.GzipFile(filename="", mode="wb", fileobj=raw_fh, mtime=0) as gz_fh:
+        gz_fh.write(payload)
+
+
+def _generate_comparison_phasing_plot(
+    golden_lines: list[str],
+    actual_lines: list[str],
+    strain: str,
+    out_path: Path,
+) -> None:
+    tbl = pd.concat(
+        [
+            _load_phased_simple_df(golden_lines, "Golden"),
+            _load_phased_simple_df(actual_lines, "Actual"),
+        ],
+        ignore_index=True,
+    )
+    tbl["run"] = pd.Categorical(tbl["run"], categories=["Golden", "Actual"], ordered=True)
+    g = (
+        ggplot(tbl, aes(y="contigName", yend="contigName", x="startPos", xend="endPos", color="contigName"))
+        + geom_segment(size=1.5)
+        + facet_grid("run ~ chr", scales="free")
+        + theme(
+            legend_position="none",
+            panel_grid_minor=element_blank(),
+            axis_title_y=element_blank(),
+            axis_text_y=element_blank(),
+            axis_ticks_major_y=element_blank(),
+        )
+        + xlab("Position (bp)")
+        + ggtitle(f"{strain} Phasing (Top: Golden, Bottom: Actual)")
+    )
+    ggsave(g, filename=str(out_path), width=18, height=12)
+
+
+def _generate_comparison_coverage_plot(
+    golden_lines: list[str],
+    actual_lines: list[str],
+    strain: str,
+    out_path: Path,
+) -> None:
+    tbl = pd.concat(
+        [
+            _load_cov_vis_df(golden_lines, "Golden"),
+            _load_cov_vis_df(actual_lines, "Actual"),
+        ],
+        ignore_index=True,
+    )
+    tbl["run"] = pd.Categorical(tbl["run"], categories=["Golden", "Actual"], ordered=True)
+    g = (
+        ggplot(tbl, aes(x="pos", y="coverage", color="haplotigName"))
+        + geom_line(size=1.5)
+        + facet_grid("run ~ chr", scales="free_x")
+        + theme(
+            legend_position="none",
+            panel_grid_minor=element_blank(),
+        )
+        + ylab("Coverage (X)")
+        + xlab("Position (bp)")
+        + ggtitle(f"{strain} Coverage (Top: Golden, Bottom: Actual)")
+    )
+    ggsave(g, filename=str(out_path), width=18, height=12)
 
 
 def _compute_quality_metrics(
@@ -243,16 +370,12 @@ def test_sa_ce_chr2_matches_golden(tmp_path: Path):
     cov_vis_path = phased_dir / f"{prefix}_covVis.tsv"
     discordance_path = phased_dir / f"{prefix}_discordanceVis.tsv"
 
-    plots_dir = Path(os.environ["NPHASE_TEST_PLOTS_DIR"]) if os.environ.get("NPHASE_TEST_PLOTS_DIR") else tmp_path / "Plots"
-    plots_dir.mkdir(parents=True, exist_ok=True)
-    plot_prefix = str(plots_dir / f"{strain}_")
+    prod_plots_dir = tmp_path / "prod_plots"
+    prod_plots_dir.mkdir(parents=True, exist_ok=True)
     nPhaseFunctions.simplifyDataVis(str(phased_full_path), str(phased_simple_path), 1000)
-    nPhaseFunctions.generatePhasingVis(str(phased_simple_path), plot_prefix)
-    nPhaseFunctions.generateCoverageVis(str(cov_vis_path), plot_prefix)
-
-    for plot_name in (f"{strain}_phasedVis.png", f"{strain}_coverageVis.png"):
-        plot_file = plots_dir / plot_name
-        assert plot_file.is_file() and plot_file.stat().st_size > 0, f"Missing or empty plot: {plot_file}"
+    prod_plot_prefix = str(prod_plots_dir / f"{strain}_")
+    nPhaseFunctions.generatePhasingVis(str(phased_simple_path), prod_plot_prefix)
+    nPhaseFunctions.generateCoverageVis(str(cov_vis_path), prod_plot_prefix)
 
     actual_metrics = _compute_quality_metrics(
         snp_path,
@@ -260,15 +383,53 @@ def test_sa_ce_chr2_matches_golden(tmp_path: Path):
         variants_path,
         discordance_path,
     )
-    report = _format_quality_report(actual_metrics, golden["metrics"])
-    print("\n" + report)
-
     actual_clusters = _canonical_clusters(cluster_reads_path, variants_path)
-    expected_clusters = golden["clusters"]
     actual_digests = {
         suffix: _canonical_digest(phased_dir / f"{prefix}_{suffix}")
         for suffix in golden["file_digests"]
     }
+    actual_phased_simple = _canonical_phased_simple_lines(phased_simple_path)
+    actual_cov_vis = _canonical_cov_vis_lines(cov_vis_path)
+
+    update_golden = os.environ.get("NPHASE_UPDATE_GOLDEN") == "1"
+    if update_golden:
+        updated_golden = {
+            "parameters": params,
+            "clusters": actual_clusters,
+            "file_digests": actual_digests,
+            "metrics": actual_metrics,
+            "plot_data": {
+                "phased_simple": actual_phased_simple,
+                "cov_vis": actual_cov_vis,
+            },
+        }
+        _write_golden(GOLDEN_FILE, updated_golden)
+        golden = updated_golden
+        print(f"\nUpdated golden baseline: {GOLDEN_FILE}")
+
+    plots_dir = Path(os.environ["NPHASE_TEST_PLOTS_DIR"]) if os.environ.get("NPHASE_TEST_PLOTS_DIR") else tmp_path / "Plots"
+    plots_dir.mkdir(parents=True, exist_ok=True)
+    phased_plot_path = plots_dir / f"{strain}_phasedVis.png"
+    coverage_plot_path = plots_dir / f"{strain}_coverageVis.png"
+    _generate_comparison_phasing_plot(
+        golden["plot_data"]["phased_simple"],
+        actual_phased_simple,
+        strain,
+        phased_plot_path,
+    )
+    _generate_comparison_coverage_plot(
+        golden["plot_data"]["cov_vis"],
+        actual_cov_vis,
+        strain,
+        coverage_plot_path,
+    )
+    for plot_file in (phased_plot_path, coverage_plot_path):
+        assert plot_file.is_file() and plot_file.stat().st_size > 0, f"Missing or empty plot: {plot_file}"
+
+    report = _format_quality_report(actual_metrics, golden["metrics"])
+    print("\n" + report)
+
+    expected_clusters = golden["clusters"]
     matches_golden = (
         actual_clusters == expected_clusters and actual_digests == golden["file_digests"]
     )
