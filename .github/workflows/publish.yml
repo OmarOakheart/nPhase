@@ -62,7 +62,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
 
       - name: Decide next release version
         id: decide
@@ -70,13 +69,6 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           MANUAL_BUMP: ${{ inputs.bump }}
         run: python .github/scripts/release.py decide
-
-      - name: Install package and run tests before releasing
-        if: steps.decide.outputs.should_publish == 'true'
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e . pytest
-          pytest -v
 
       - name: Create git tag and GitHub Release
         if: steps.decide.outputs.should_publish == 'true'

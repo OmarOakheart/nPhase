@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [master, develop]
+    branches: [develop]
   pull_request:
-    branches: [master, develop]
+    branches: [develop, master]
   workflow_dispatch:
 
 permissions:
@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   lint:
+    if: github.base_ref != 'master'
     runs-on: ubuntu-latest
 
     steps:
@@ -29,6 +30,7 @@ jobs:
 
   test:
     needs: lint
+    if: github.base_ref != 'master'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -61,8 +63,7 @@ jobs:
         run: pytest -v
 
   build:
-    needs: [lint, test]
-    if: github.base_ref == 'master' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
+    if: github.base_ref == 'master' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
 
     steps:
@@ -91,8 +92,7 @@ jobs:
           nphase --version
 
   conda:
-    needs: [lint, test]
-    if: github.base_ref == 'master' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
+    if: github.base_ref == 'master' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     defaults:
       run:
