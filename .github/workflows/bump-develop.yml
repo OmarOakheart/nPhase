@@ -1,0 +1,72 @@
+name: Bump Version (develop)
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - "bin/**"
+      - "setup.py"
+      - "pyproject.toml"
+      - "conda-recipe/**"
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Dev version bump to tag on develop (no publish)"
+        required: true
+        default: "patch"
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+
+concurrency:
+  group: bump-develop
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  bump:
+    name: Tag dev version on develop
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Verify running on develop branch
+        env:
+          CURRENT_REF: ${{ github.ref }}
+        run: |
+          if [ "$CURRENT_REF" != "refs/heads/develop" ]; then
+            echo "ERROR: Dev version bumps must be run from refs/heads/develop (got '$CURRENT_REF')." >&2
+            exit 1
+          fi
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Decide next dev version tag
+        id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          MANUAL_BUMP: ${{ inputs.bump }}
+        run: python .github/scripts/release.py bump-develop
+
+      - name: Create and push dev tag
+        if: steps.decide.outputs.should_tag == 'true'
+        env:
+          NEW_TAG: ${{ steps.decide.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${NEW_TAG}" -m "Development version ${NEW_TAG}"
+          git push origin "${NEW_TAG}"
