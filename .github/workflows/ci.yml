@@ -24,9 +24,11 @@ jobs:
       - name: Lint tests and packaging (strict rules)
         uses: astral-sh/ruff-action@v3
         with:
-          args: check --select E,F,W,I,B --ignore E501 tests setup.py .github/scripts
+          args: check --select E,F,W,I,B --ignore E501
+          src: "tests setup.py .github/scripts"
 
   test:
+    needs: lint
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -59,6 +61,8 @@ jobs:
         run: pytest -v
 
   build:
+    needs: [lint, test]
+    if: github.base_ref == 'master' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
 
     steps:
@@ -87,6 +91,8 @@ jobs:
           nphase --version
 
   conda:
+    needs: [lint, test]
+    if: github.base_ref == 'master' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     defaults:
       run:
