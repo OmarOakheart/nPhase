@@ -436,7 +436,7 @@ def keepUsefulSplitReadsChr(usefulSplitReadProfiles,chimericReadIDict,mergedClus
             for position in newSplitReadInfo:
                 chrms.add(position.split(":")[0])
             chrmSNPs={}
-            for chrm in chrms:
+            for chrm in sorted(chrms):
                 chrmSNPs[chrm]={}
             for position, info in newSplitReadInfo.items():
                 chrmSNPs[position.split(":")[0]][position]=info
@@ -608,10 +608,11 @@ def nPhase(longReadSNPAssignments,strainName,contextDepthsFilePath,outFolder,mai
             print("MULTI-CHROMOSOME CLUSTER ERROR",chrms)
             exit(1)
         if len(chrms)>0:
+            primaryChrm=min(chrms)
             for readName in clusterInfo["names"]:
                 readName=readName.replace("chimeric-","")
                 if readName in splitTrackingDict:
-                    splitReads=splitTrackingDict[readName][list(chrms)[0]]
+                    splitReads=splitTrackingDict[readName][primaryChrm]
                     for splitRead in splitReads:
                         clusterReadText+="\t".join([clusterName,splitRead])+"\n"
                 else:
@@ -640,7 +641,7 @@ def nPhase(longReadSNPAssignments,strainName,contextDepthsFilePath,outFolder,mai
 
     #A tab separated file showing the coverage for each haplotig
 
-    readFilePath=os.path.join(mainFolder,"VariantCalls","longReads",strainName+".hetPositions.SNPxLongReads.validated.tsv")
+    readFilePath=longReadSNPAssignments
     outPath=os.path.join(outFolder,strainName+"_"+str(minOvl)+"_"+str(minSim)+"_"+str(maxID)+"_"+str(minLen)+"_covVis.tsv")
     windowSize=10000
     minCov=nPhaseFunctions.generateCoverage(clusterReadFilePath,readFilePath,outPath,windowSize)
