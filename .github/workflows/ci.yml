@@ -62,7 +62,16 @@ jobs:
       - name: Run tests
         env:
           NPHASE_TEST_PLOTS_DIR: test-plots
+          NPHASE_TEST_METRICS_FILE: test-results/metrics-${{ matrix.python-version }}.json
         run: pytest -v
+
+      - name: Upload test metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-metrics-${{ matrix.python-version }}
+          path: test-results/metrics-${{ matrix.python-version }}.json
+          if-no-files-found: ignore
 
       - name: Upload phasing & coverage plots
         if: always() && matrix.python-version == '3.12'
@@ -71,6 +80,25 @@ jobs:
           name: phasing-plots
           path: test-plots/*.png
           if-no-files-found: ignore
+
+  report:
+    needs: [test]
+    if: always() && github.base_ref != 'master' && needs.test.result != 'skipped'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download test metrics from all Python versions
+        uses: actions/download-artifact@v4
+        with:
+          pattern: test-metrics-*
+          path: collected-metrics
+          merge-multiple: true
+
+      - name: Write consolidated quality summary
+        run: python .github/scripts/ci_summary.py --metrics-dir collected-metrics
 
   build:
     if: github.base_ref == 'master' || github.event_name == 'workflow_dispatch'

@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 from collections import defaultdict
 from pathlib import Path
 
@@ -161,34 +162,29 @@ def _format_quality_report(actual: dict, expected: dict) -> str:
     )
 
 
-def _write_step_summary(actual: dict, expected: dict) -> None:
-    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
-    if not summary_path:
+def _write_metrics_json(
+    actual: dict,
+    expected: dict,
+    file_digests: dict,
+    matches_golden: bool,
+) -> None:
+    metrics_path = os.environ.get("NPHASE_TEST_METRICS_FILE")
+    if not metrics_path:
         return
-    rows = [
-        ("Clusters", str(actual["cluster_count"]), str(expected["cluster_count"]),
-         f"{actual['cluster_count'] - expected['cluster_count']:+d}"),
-        ("Global SNP agree", f"{actual['global_snp_agreement'] * 100:.2f}%",
-         f"{expected['global_snp_agreement'] * 100:.2f}%",
-         f"{(actual['global_snp_agreement'] - expected['global_snp_agreement']) * 100:+.2f}pp"),
-        ("Mean discordance", f"{actual['mean_discordance'] * 100:.2f}%",
-         f"{expected['mean_discordance'] * 100:.2f}%",
-         f"{(actual['mean_discordance'] - expected['mean_discordance']) * 100:+.2f}pp"),
-        ("Cov-wtd discordance", f"{actual['cov_weighted_discordance'] * 100:.2f}%",
-         f"{expected['cov_weighted_discordance'] * 100:.2f}%",
-         f"{(actual['cov_weighted_discordance'] - expected['cov_weighted_discordance']) * 100:+.2f}pp"),
-    ]
-    md = [
-        "### SaCe_Chr2 Quality Summary",
-        "| Metric | Actual | Golden | Delta |",
-        "| :--- | ---: | ---: | ---: |",
-        *[f"| {label} | {a} | {e} | {d} |" for label, a, e, d in rows],
-        "",
-        "Contiguity & coverage plots (`phasedVis.png`, `coverageVis.png`) are uploaded in the `phasing-plots` artifact.",
-        "",
-    ]
-    with open(summary_path, "a", encoding="utf-8") as fh:
-        fh.write("\n".join(md))
+    fingerprint = hashlib.sha256(
+        json.dumps(sorted(file_digests.items()), sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    payload = {
+        "python_version": f"{sys.version_info.major}.{sys.version_info.minor}",
+        "actual": actual,
+        "golden": expected,
+        "result_fingerprint": fingerprint,
+        "matches_golden": matches_golden,
+    }
+    out_file = Path(metrics_path)
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    with open(out_file, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, indent=2)
 
 
 def test_quality_report_formats_deltas():
@@ -266,10 +262,17 @@ def test_sa_ce_chr2_matches_golden(tmp_path: Path):
     )
     report = _format_quality_report(actual_metrics, golden["metrics"])
     print("\n" + report)
-    _write_step_summary(actual_metrics, golden["metrics"])
 
     actual_clusters = _canonical_clusters(cluster_reads_path, variants_path)
     expected_clusters = golden["clusters"]
+    actual_digests = {
+        suffix: _canonical_digest(phased_dir / f"{prefix}_{suffix}")
+        for suffix in golden["file_digests"]
+    }
+    matches_golden = (
+        actual_clusters == expected_clusters and actual_digests == golden["file_digests"]
+    )
+    _write_metrics_json(actual_metrics, golden["metrics"], actual_digests, matches_golden)
 
     assert len(actual_clusters) == len(expected_clusters), (
         f"Cluster count changed: got {len(actual_clusters)}, expected {len(expected_clusters)}\n\n{report}"
@@ -290,7 +293,7 @@ def test_sa_ce_chr2_matches_golden(tmp_path: Path):
             )
 
     for suffix, expected_digest in golden["file_digests"].items():
-        actual_digest = _canonical_digest(phased_dir / f"{prefix}_{suffix}")
+        actual_digest = actual_digests[suffix]
         assert actual_digest == expected_digest, (
             f"Output file '{suffix}' changed: got {actual_digest}, expected {expected_digest}\n\n{report}"
         )
