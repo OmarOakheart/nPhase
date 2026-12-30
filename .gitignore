@@ -6,3 +6,4 @@ conda-bld/
 __pycache__/
 *.py[cod]
 bin/_version.py
+test-plots/

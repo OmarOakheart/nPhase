@@ -60,7 +60,17 @@ jobs:
           nphase --help
 
       - name: Run tests
+        env:
+          NPHASE_TEST_PLOTS_DIR: test-plots
         run: pytest -v
+
+      - name: Upload phasing & coverage plots
+        if: always() && matrix.python-version == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: phasing-plots
+          path: test-plots/*.png
+          if-no-files-found: ignore
 
   build:
     if: github.base_ref == 'master' || github.event_name == 'workflow_dispatch'
