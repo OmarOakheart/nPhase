@@ -9,6 +9,27 @@ matplotlib.use('Agg')
 from plotnine import *
 import multiprocessing
 
+def sanitizeSamMapQ(inSamPath, outSamPath):
+    sanitizedCount = 0
+    with open(inSamPath, "r") as inFile, open(outSamPath, "w") as outFile:
+        for line in inFile:
+            if not line or line[0] == "@":
+                outFile.write(line)
+                continue
+            fields = line.split("\t", 5)
+            if len(fields) >= 5:
+                try:
+                    mapq = int(fields[4])
+                    valid = 0 <= mapq <= 255
+                except ValueError:
+                    valid = False
+                if not valid:
+                    fields[4] = "0"
+                    line = "\t".join(fields)
+                    sanitizedCount += 1
+            outFile.write(line)
+    return sanitizedCount
+
 def longReadMapping(strainName,longReads,reference,outputFolder,flag,longReadPlatform,threads):
     outputLog=""
     #Map with ngmlr
@@ -18,16 +39,25 @@ def longReadMapping(strainName,longReads,reference,outputFolder,flag,longReadPla
     if p.stderr!="" or p.stdout !="":
         outputLog+="STDERR:\n\n"+p.stderr+"\n\nSTDOUT:\n\n"+p.stdout+"\n\n"
 
+    if not os.path.isfile(samFile):
+        return outputLog,"Long reads not mapped to reference"
+
+    #Sanitize invalid MAPQ values (e.g. negative values emitted by ngmlr)
+    sanitizedSamFile=os.path.join(outputFolder,strainName+".sanitized.sam")
+    sanitizedCount=sanitizeSamMapQ(samFile,sanitizedSamFile)
+    outputLog+=f"SANITIZE MAPQ: clamped {sanitizedCount} invalid MAPQ value(s) in {samFile}\n\n"
+    os.remove(samFile)
+
     #Remove unmapped reads
     passSamFile=os.path.join(outputFolder,strainName+".pass.sam")
-    p=subprocess.run(["samtools","view","-h","-t",reference,"-@",threads,"-F",flag,samFile,"-o",passSamFile],stderr=subprocess.PIPE,stdout=subprocess.PIPE, universal_newlines=True)
-    outputLog+="COMMAND: "+" ".join(["samtools","view","-t",reference,"-@",threads,"-F",flag,samFile,"-o",passSamFile])+"\n\n"
+    p=subprocess.run(["samtools","view","-h","-t",reference,"-@",threads,"-F",flag,sanitizedSamFile,"-o",passSamFile],stderr=subprocess.PIPE,stdout=subprocess.PIPE, universal_newlines=True)
+    outputLog+="COMMAND: "+" ".join(["samtools","view","-t",reference,"-@",threads,"-F",flag,sanitizedSamFile,"-o",passSamFile])+"\n\n"
     if p.stderr!="" or p.stdout !="":
         outputLog+="STDERR:\n\n"+p.stderr+"\n\nSTDOUT:\n\n"+p.stdout+"\n\n"
 
     try:
         #Cleaning up
-        os.remove(samFile)
+        os.remove(sanitizedSamFile)
     except:
         return outputLog,"Long reads not mapped to reference"
     

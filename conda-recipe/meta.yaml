@@ -27,7 +27,7 @@ requirements:
     - sortedcontainers
     - pandas
     - matplotlib-base
-    - samtools ==1.9
+    - samtools >=1.9
     - ngmlr
     - gatk4
     - bwa
