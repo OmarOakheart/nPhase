@@ -30,6 +30,7 @@ permissions:
 jobs:
   bump:
     name: Tag dev version on develop
+    if: github.repository == 'OmarOakheart/nPhase'
     runs-on: ubuntu-latest
     permissions:
       contents: write
