@@ -245,10 +245,14 @@ def clusterInterlockChimera(minOvl,readIDict,maxID,minLen,minSim,contextDepths,n
     i=0
     for combination in combinations(cachedSimilarities.keys(),2):
         currentBatch.append(combination)
-        if len(currentBatch)>batchSize:
+        if len(currentBatch) >= batchSize:
             combinationQueue.put(currentBatch)
             i+=1
             currentBatch=[]
+
+    # Process remaining comparisons
+    if currentBatch:
+        combinationQueue.put(currentBatch)
 
     #Fill the queue with end signals
     for thread in range(0, threadNumber):

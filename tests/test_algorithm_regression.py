@@ -24,7 +24,7 @@ from plotnine import (
 )
 
 from bin import nPhasePipelineFunctions as nPhaseFunctions
-from bin.nPhase import nPhase
+from bin.nPhase import clusterInterlockChimera, nPhase
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 CTX_FIXTURE = FIXTURES_DIR / "SaCe_Chr2.contextDepths.tsv.gz"
@@ -332,6 +332,39 @@ def test_quality_report_formats_deltas():
     assert "93.05% (golden 92.94%, +0.11pp)" in report
     assert "29.03% (golden 29.28%, -0.25pp)" in report
     assert "30.97% (golden 31.31%, -0.34pp)" in report
+
+
+def test_cluster_interlock_chimera_small_batch():
+    """Regression test for Issue #30: datasets with < 50,000 read pairs must still cluster."""
+    hap_a_snps = [f"chr1:{pos}=A" for pos in range(100, 1300, 100)]
+    hap_b_snps = [f"chr1:{pos}=T" for pos in range(100, 1300, 100)]
+    reads = {
+        "rA1": hap_a_snps,
+        "rA2": hap_a_snps,
+        "rB1": hap_b_snps,
+        "rB2": hap_b_snps,
+    }
+    context_depths = {}
+    read_i_dict = {}
+    for rname, snps in reads.items():
+        read_i_dict[rname] = {}
+        for snp in snps:
+            pos, base = snp.split("=")
+            context_depths.setdefault(snp, {frozenset([snp]): 10})
+            read_i_dict[rname][pos] = {"demo": {base: 1.0}, "stats": {"total": 10, "N": 1}}
+
+    _, result_clusters = clusterInterlockChimera(
+        minOvl=0.1,
+        readIDict=read_i_dict,
+        maxID=0.05,
+        minLen=0,
+        minSim=0.01,
+        contextDepths=context_depths,
+        nPairs=1,
+        threadNumber=2,
+    )
+    grouped_reads = sorted(sorted(info["names"]) for info in result_clusters.values())
+    assert grouped_reads == [["rA1", "rA2"], ["rB1", "rB2"]]
 
 
 def test_sa_ce_chr2_matches_golden(tmp_path: Path):
