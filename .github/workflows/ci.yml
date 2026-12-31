@@ -147,6 +147,7 @@ jobs:
         with:
           miniforge-version: latest
           auto-update-conda: false
+          activate-environment: ""
           channels: conda-forge,bioconda
           channel-priority: flexible
 
@@ -154,7 +155,10 @@ jobs:
         run: conda install -y -n base conda-build setuptools-scm
 
       - name: Set package version from setuptools-scm
-        run: echo "NPHASE_VERSION=$(python -m setuptools_scm)" >> "$GITHUB_ENV"
+        run: |
+          VERSION="$(python -m setuptools_scm)"
+          test -n "$VERSION"
+          echo "NPHASE_VERSION=${VERSION}" >> "$GITHUB_ENV"
 
       - name: Build and test Conda package
         run: conda build conda-recipe -c conda-forge -c bioconda --output-folder conda-bld

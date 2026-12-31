@@ -1,5 +1,5 @@
 {% set name = "nPhase" %}
-{% set version = environ.get("NPHASE_VERSION", "0.0.0.dev0") %}
+{% set version = environ.get("NPHASE_VERSION") or "0.0.0.dev0" %}
 
 package:
   name: {{ name|lower }}
