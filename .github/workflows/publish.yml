@@ -34,7 +34,7 @@ permissions:
 jobs:
   tag-release:
     name: Tag & create GitHub Release
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.bump != 'none')
+    if: github.repository == 'OmarOakheart/nPhase' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.bump != 'none'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -84,7 +84,7 @@ jobs:
 
   build:
     needs: [tag-release]
-    if: always() && ((needs.tag-release.result == 'success' && needs.tag-release.outputs.should_publish == 'true') || needs.tag-release.result == 'skipped')
+    if: github.repository == 'OmarOakheart/nPhase' && always() && ((needs.tag-release.result == 'success' && needs.tag-release.outputs.should_publish == 'true') || needs.tag-release.result == 'skipped')
     runs-on: ubuntu-latest
     outputs:
       ref: ${{ steps.resolve-ref.outputs.ref }}
