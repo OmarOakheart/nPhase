@@ -30,6 +30,70 @@ def sanitizeSamMapQ(inSamPath, outSamPath):
             outFile.write(line)
     return sanitizedCount
 
+def isBinaryAlignmentFile(filePath):
+    with open(filePath, "rb") as f:
+        magic = f.read(4)
+    return magic.startswith(b"\x1f\x8b") or magic.startswith(b"CRAM")
+
+def processMappedLongReads(strainName, mappedLongReadsPath, reference, outputFolder, flag, threads, removeInput=False):
+    outputLog=""
+    if not os.path.isfile(mappedLongReadsPath):
+        return outputLog,"Long reads not mapped to reference"
+
+    if isBinaryAlignmentFile(mappedLongReadsPath):
+        inputForSamtools=mappedLongReadsPath
+        removeAfterView=removeInput
+    else:
+        #Sanitize invalid MAPQ values (e.g. negative values emitted by ngmlr)
+        sanitizedSamFile=os.path.join(outputFolder,strainName+".sanitized.sam")
+        sanitizedCount=sanitizeSamMapQ(mappedLongReadsPath,sanitizedSamFile)
+        outputLog+=f"SANITIZE MAPQ: clamped {sanitizedCount} invalid MAPQ value(s) in {mappedLongReadsPath}\n\n"
+        if removeInput:
+            os.remove(mappedLongReadsPath)
+        inputForSamtools=sanitizedSamFile
+        removeAfterView=True
+
+    #Remove unmapped reads (-T handles BAM, headered SAM, and headerless SAM)
+    passSamFile=os.path.join(outputFolder,strainName+".pass.sam")
+    p=subprocess.run(["samtools","view","-h","-T",reference,"-@",threads,"-F",flag,inputForSamtools,"-o",passSamFile],stderr=subprocess.PIPE,stdout=subprocess.PIPE, universal_newlines=True)
+    outputLog+="COMMAND: "+" ".join(["samtools","view","-h","-T",reference,"-@",threads,"-F",flag,inputForSamtools,"-o",passSamFile])+"\n\n"
+    if p.stderr!="" or p.stdout !="":
+        outputLog+="STDERR:\n\n"+p.stderr+"\n\nSTDOUT:\n\n"+p.stdout+"\n\n"
+
+    if removeAfterView and os.path.isfile(inputForSamtools):
+        os.remove(inputForSamtools)
+
+    if getattr(p,"returncode",0)!=0 or not os.path.isfile(passSamFile):
+        return outputLog,"Long reads not mapped to reference"
+
+    #Sort sam file
+    sortedHeaderSamFile=os.path.join(outputFolder,strainName+".sorted.header.sam")
+    p=subprocess.run(["samtools","sort",passSamFile,"-@",threads,"-o",sortedHeaderSamFile],stderr=subprocess.PIPE,stdout=subprocess.PIPE, universal_newlines=True)
+    outputLog+="COMMAND: "+" ".join(["samtools","sort",passSamFile,"-@",threads,"-o",sortedHeaderSamFile])+"\n\n"
+    if p.stderr!="" or p.stdout !="":
+        outputLog+="STDERR:\n\n"+p.stderr+"\n\nSTDOUT:\n\n"+p.stdout+"\n\n"
+
+    if os.path.isfile(passSamFile):
+        os.remove(passSamFile)
+
+    if getattr(p,"returncode",0)!=0 or not os.path.isfile(sortedHeaderSamFile):
+        return outputLog,"Long reads not mapped to reference"
+
+    #This looks stupid but is the safest way I could think of to get rid of the SAM header (it gets in the way of another function later)
+    sortedSamFile=os.path.join(outputFolder,strainName+".sorted.sam")
+    p=subprocess.run(["samtools","view",sortedHeaderSamFile,"-@",threads,"-o",sortedSamFile],stderr=subprocess.PIPE,stdout=subprocess.PIPE, universal_newlines=True)
+    outputLog+="COMMAND: "+" ".join(["samtools","view",sortedHeaderSamFile,"-@",threads,"-o",sortedSamFile])+"\n\n"
+    if p.stderr!="" or p.stdout !="":
+        outputLog+="STDERR:\n\n"+p.stderr+"\n\nSTDOUT:\n\n"+p.stdout+"\n\n"
+
+    if os.path.isfile(sortedHeaderSamFile):
+        os.remove(sortedHeaderSamFile)
+
+    if getattr(p,"returncode",0)!=0 or not os.path.isfile(sortedSamFile):
+        return outputLog,"Long reads not mapped to reference"
+
+    return outputLog,"Long reads successfully mapped to reference"
+
 def longReadMapping(strainName,longReads,reference,outputFolder,flag,longReadPlatform,threads):
     outputLog=""
     #Map with ngmlr
@@ -39,55 +103,8 @@ def longReadMapping(strainName,longReads,reference,outputFolder,flag,longReadPla
     if p.stderr!="" or p.stdout !="":
         outputLog+="STDERR:\n\n"+p.stderr+"\n\nSTDOUT:\n\n"+p.stdout+"\n\n"
 
-    if not os.path.isfile(samFile):
-        return outputLog,"Long reads not mapped to reference"
-
-    #Sanitize invalid MAPQ values (e.g. negative values emitted by ngmlr)
-    sanitizedSamFile=os.path.join(outputFolder,strainName+".sanitized.sam")
-    sanitizedCount=sanitizeSamMapQ(samFile,sanitizedSamFile)
-    outputLog+=f"SANITIZE MAPQ: clamped {sanitizedCount} invalid MAPQ value(s) in {samFile}\n\n"
-    os.remove(samFile)
-
-    #Remove unmapped reads
-    passSamFile=os.path.join(outputFolder,strainName+".pass.sam")
-    p=subprocess.run(["samtools","view","-h","-t",reference,"-@",threads,"-F",flag,sanitizedSamFile,"-o",passSamFile],stderr=subprocess.PIPE,stdout=subprocess.PIPE, universal_newlines=True)
-    outputLog+="COMMAND: "+" ".join(["samtools","view","-t",reference,"-@",threads,"-F",flag,sanitizedSamFile,"-o",passSamFile])+"\n\n"
-    if p.stderr!="" or p.stdout !="":
-        outputLog+="STDERR:\n\n"+p.stderr+"\n\nSTDOUT:\n\n"+p.stdout+"\n\n"
-
-    try:
-        #Cleaning up
-        os.remove(sanitizedSamFile)
-    except:
-        return outputLog,"Long reads not mapped to reference"
-    
-    #Sort sam file
-    sortedHeaderSamFile=os.path.join(outputFolder,strainName+".sorted.header.sam")
-    p=subprocess.run(["samtools","sort",passSamFile,"-@",threads,"-o",sortedHeaderSamFile],stderr=subprocess.PIPE,stdout=subprocess.PIPE, universal_newlines=True)
-    outputLog+="COMMAND: "+" ".join(["samtools","sort",passSamFile,"-@",threads,"-o",sortedHeaderSamFile])+"\n\n"
-    if p.stderr!="" or p.stdout !="":
-        outputLog+="STDERR:\n\n"+p.stderr+"\n\nSTDOUT:\n\n"+p.stdout+"\n\n"
-    
-    try:
-        #Cleaning up
-        os.remove(passSamFile)
-    except:
-        return outputLog,"Long reads not mapped to reference"     
-        
-    #This looks stupid but is the safest way I could think of to get rid of the SAM header (it gets in the way of another function later)
-    sortedSamFile=os.path.join(outputFolder,strainName+".sorted.sam")
-    p=subprocess.run(["samtools","view",sortedHeaderSamFile,"-@",threads,"-o",sortedSamFile],stderr=subprocess.PIPE,stdout=subprocess.PIPE, universal_newlines=True)
-    outputLog+="COMMAND: "+" ".join(["samtools","view",sortedHeaderSamFile,"-@",threads,"-o",sortedSamFile])+"\n\n"
-    if p.stderr!="" or p.stdout !="":
-        outputLog+="STDERR:\n\n"+p.stderr+"\n\nSTDOUT:\n\n"+p.stdout+"\n\n"
-
-    try:
-        #Cleaning up
-        os.remove(sortedHeaderSamFile)
-    except:
-        return outputLog,"Long reads not mapped to reference"
-
-    return outputLog,"Long reads successfully mapped to reference"
+    processLog,systemMessage=processMappedLongReads(strainName,samFile,reference,outputFolder,flag,threads,removeInput=True)
+    return outputLog+processLog,systemMessage
 
 def shortReadMapping(strainName,R1,R2,reference,outputFolder,threads):
     outputLog=""
