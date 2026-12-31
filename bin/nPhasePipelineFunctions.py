@@ -9,6 +9,91 @@ matplotlib.use('Agg')
 from plotnine import *
 import multiprocessing
 
+def sanitizeSamMapQ(inSamPath, outSamPath):
+    sanitizedCount = 0
+    with open(inSamPath, "r") as inFile, open(outSamPath, "w") as outFile:
+        for line in inFile:
+            if not line or line[0] == "@":
+                outFile.write(line)
+                continue
+            fields = line.split("\t", 5)
+            if len(fields) >= 5:
+                try:
+                    mapq = int(fields[4])
+                    valid = 0 <= mapq <= 255
+                except ValueError:
+                    valid = False
+                if not valid:
+                    fields[4] = "0"
+                    line = "\t".join(fields)
+                    sanitizedCount += 1
+            outFile.write(line)
+    return sanitizedCount
+
+def isBinaryAlignmentFile(filePath):
+    with open(filePath, "rb") as f:
+        magic = f.read(4)
+    return magic.startswith(b"\x1f\x8b") or magic.startswith(b"CRAM")
+
+def processMappedLongReads(strainName, mappedLongReadsPath, reference, outputFolder, flag, threads, removeInput=False):
+    outputLog=""
+    if not os.path.isfile(mappedLongReadsPath):
+        return outputLog,"Long reads not mapped to reference"
+
+    if isBinaryAlignmentFile(mappedLongReadsPath):
+        inputForSamtools=mappedLongReadsPath
+        removeAfterView=removeInput
+    else:
+        #Sanitize invalid MAPQ values (e.g. negative values emitted by ngmlr)
+        sanitizedSamFile=os.path.join(outputFolder,strainName+".sanitized.sam")
+        sanitizedCount=sanitizeSamMapQ(mappedLongReadsPath,sanitizedSamFile)
+        outputLog+=f"SANITIZE MAPQ: clamped {sanitizedCount} invalid MAPQ value(s) in {mappedLongReadsPath}\n\n"
+        if removeInput:
+            os.remove(mappedLongReadsPath)
+        inputForSamtools=sanitizedSamFile
+        removeAfterView=True
+
+    #Remove unmapped reads (-T handles BAM, headered SAM, and headerless SAM)
+    passSamFile=os.path.join(outputFolder,strainName+".pass.sam")
+    p=subprocess.run(["samtools","view","-h","-T",reference,"-@",threads,"-F",flag,inputForSamtools,"-o",passSamFile],stderr=subprocess.PIPE,stdout=subprocess.PIPE, universal_newlines=True)
+    outputLog+="COMMAND: "+" ".join(["samtools","view","-h","-T",reference,"-@",threads,"-F",flag,inputForSamtools,"-o",passSamFile])+"\n\n"
+    if p.stderr!="" or p.stdout !="":
+        outputLog+="STDERR:\n\n"+p.stderr+"\n\nSTDOUT:\n\n"+p.stdout+"\n\n"
+
+    if removeAfterView and os.path.isfile(inputForSamtools):
+        os.remove(inputForSamtools)
+
+    if getattr(p,"returncode",0)!=0 or not os.path.isfile(passSamFile):
+        return outputLog,"Long reads not mapped to reference"
+
+    #Sort sam file
+    sortedHeaderSamFile=os.path.join(outputFolder,strainName+".sorted.header.sam")
+    p=subprocess.run(["samtools","sort",passSamFile,"-@",threads,"-o",sortedHeaderSamFile],stderr=subprocess.PIPE,stdout=subprocess.PIPE, universal_newlines=True)
+    outputLog+="COMMAND: "+" ".join(["samtools","sort",passSamFile,"-@",threads,"-o",sortedHeaderSamFile])+"\n\n"
+    if p.stderr!="" or p.stdout !="":
+        outputLog+="STDERR:\n\n"+p.stderr+"\n\nSTDOUT:\n\n"+p.stdout+"\n\n"
+
+    if os.path.isfile(passSamFile):
+        os.remove(passSamFile)
+
+    if getattr(p,"returncode",0)!=0 or not os.path.isfile(sortedHeaderSamFile):
+        return outputLog,"Long reads not mapped to reference"
+
+    #This looks stupid but is the safest way I could think of to get rid of the SAM header (it gets in the way of another function later)
+    sortedSamFile=os.path.join(outputFolder,strainName+".sorted.sam")
+    p=subprocess.run(["samtools","view",sortedHeaderSamFile,"-@",threads,"-o",sortedSamFile],stderr=subprocess.PIPE,stdout=subprocess.PIPE, universal_newlines=True)
+    outputLog+="COMMAND: "+" ".join(["samtools","view",sortedHeaderSamFile,"-@",threads,"-o",sortedSamFile])+"\n\n"
+    if p.stderr!="" or p.stdout !="":
+        outputLog+="STDERR:\n\n"+p.stderr+"\n\nSTDOUT:\n\n"+p.stdout+"\n\n"
+
+    if os.path.isfile(sortedHeaderSamFile):
+        os.remove(sortedHeaderSamFile)
+
+    if getattr(p,"returncode",0)!=0 or not os.path.isfile(sortedSamFile):
+        return outputLog,"Long reads not mapped to reference"
+
+    return outputLog,"Long reads successfully mapped to reference"
+
 def longReadMapping(strainName,longReads,reference,outputFolder,flag,longReadPlatform,threads):
     outputLog=""
     #Map with ngmlr
@@ -18,36 +103,8 @@ def longReadMapping(strainName,longReads,reference,outputFolder,flag,longReadPla
     if p.stderr!="" or p.stdout !="":
         outputLog+="STDERR:\n\n"+p.stderr+"\n\nSTDOUT:\n\n"+p.stdout+"\n\n"
 
-    #Remove unmapped reads
-    passSamFile=os.path.join(outputFolder,strainName+".pass.sam")
-    p=subprocess.run(["samtools","view","-h","-t",reference,"-@",threads,"-F",flag,samFile,"-o",passSamFile],stderr=subprocess.PIPE,stdout=subprocess.PIPE, universal_newlines=True)
-    outputLog+="COMMAND: "+" ".join(["samtools","view","-t",reference,"-@",threads,"-F",flag,samFile,"-o",passSamFile])+"\n\n"
-    if p.stderr!="" or p.stdout !="":
-        outputLog+="STDERR:\n\n"+p.stderr+"\n\nSTDOUT:\n\n"+p.stdout+"\n\n"
-
-    #Sort sam file
-    sortedHeaderSamFile=os.path.join(outputFolder,strainName+".sorted.header.sam")
-    p=subprocess.run(["samtools","sort",passSamFile,"-@",threads,"-o",sortedHeaderSamFile],stderr=subprocess.PIPE,stdout=subprocess.PIPE, universal_newlines=True)
-    outputLog+="COMMAND: "+" ".join(["samtools","sort",passSamFile,"-@",threads,"-o",sortedHeaderSamFile])+"\n\n"
-    if p.stderr!="" or p.stdout !="":
-        outputLog+="STDERR:\n\n"+p.stderr+"\n\nSTDOUT:\n\n"+p.stdout+"\n\n"
-
-    #This looks stupid but is the safest way I could think of to get rid of the SAM header (it gets in the way of another function later)
-    sortedSamFile=os.path.join(outputFolder,strainName+".sorted.sam")
-    p=subprocess.run(["samtools","view",sortedHeaderSamFile,"-@",threads,"-o",sortedSamFile],stderr=subprocess.PIPE,stdout=subprocess.PIPE, universal_newlines=True)
-    outputLog+="COMMAND: "+" ".join(["samtools","view",sortedHeaderSamFile,"-@",threads,"-o",sortedSamFile])+"\n\n"
-    if p.stderr!="" or p.stdout !="":
-        outputLog+="STDERR:\n\n"+p.stderr+"\n\nSTDOUT:\n\n"+p.stdout+"\n\n"
-
-    try:
-        #Cleaning up
-        os.remove(samFile)
-        os.remove(passSamFile)
-        os.remove(sortedHeaderSamFile)
-    except:
-        return outputLog,"Long reads not mapped to reference"
-
-    return outputLog,"Long reads successfully mapped to reference"
+    processLog,systemMessage=processMappedLongReads(strainName,samFile,reference,outputFolder,flag,threads,removeInput=True)
+    return outputLog+processLog,systemMessage
 
 def shortReadMapping(strainName,R1,R2,reference,outputFolder,threads):
     outputLog=""
@@ -67,7 +124,12 @@ def shortReadMapping(strainName,R1,R2,reference,outputFolder,threads):
     outputLog+="COMMAND: "+" ".join(["gatk", "AddOrReplaceReadGroups","-I",samFileNoRGPath,"-O",samFile,"-RGID","ID_"+strainName, "-RGLB","LB_"+strainName, "-RGPL","ILLUMINA", "-RGPU","PU_"+strainName, "-RGSM","SM_"+strainName])+"\n\n"
     if p.stderr!="" or p.stdout!="":
         outputLog+="STDERR:\n\n"+p.stderr+"\n\nSTDOUT:\n\n"+p.stdout+"\n\n"
-
+    try:
+        #Cleaning up
+        os.remove(samFileNoRGPath)
+    except:
+        return outputLog,"ERROR: Short reads unsuccessfully mapped to reference"
+        
     #Organizing mapped reads
     bamFile=os.path.join(outputFolder,strainName+".bam")
     sortedBamFile=os.path.join(outputFolder,strainName+".sorted.bam")
@@ -78,12 +140,23 @@ def shortReadMapping(strainName,R1,R2,reference,outputFolder,threads):
     outputLog+="COMMAND: "+" ".join(["samtools","view","-@",threads,"-bT",reference,"-q","1",samFile,"-o",bamFile])+"\n\n"
     if p.stderr!="" or p.stdout !="":
         outputLog+="STDERR:\n\n"+p.stderr+"\n\nSTDOUT:\n\n"+p.stdout+"\n\n"
-
+    try:
+        #Cleaning up
+        os.remove(samFile)
+    except:
+        return outputLog,"ERROR: Short reads unsuccessfully mapped to reference"
+        
     p=subprocess.run(["samtools", "sort", bamFile,"-@",threads, "-o", sortedBamFile],stderr=subprocess.PIPE, stdout=subprocess.PIPE, universal_newlines=True)
     outputLog+="COMMAND: "+" ".join(["samtools", "sort", bamFile,"-@",threads, "-o", sortedBamFile])+"\n\n"
     if p.stderr!="" or p.stdout !="":
         outputLog+="STDERR:\n\n"+p.stderr+"\n\nSTDOUT:\n\n"+p.stdout+"\n\n"
 
+    try:
+        #Cleaning up
+        os.remove(bamFile)
+    except:
+        return outputLog,"ERROR: Short reads unsuccessfully mapped to reference"
+    
     p=subprocess.run(["samtools", "index","-@",threads, sortedBamFile],stderr=subprocess.PIPE, stdout=subprocess.PIPE, universal_newlines=True)
     outputLog+="COMMAND: "+" ".join(["samtools", "index","-@",threads, sortedBamFile])+"\n\n"
     if p.stderr!="" or p.stdout !="":
@@ -96,13 +169,19 @@ def shortReadMapping(strainName,R1,R2,reference,outputFolder,threads):
     if p.stderr!="" or p.stdout !="":
         outputLog+="STDERR:\n\n"+p.stderr+"\n\nSTDOUT:\n\n"+p.stdout+"\n\n"
 
+    try:
+        #Cleaning up
+        os.remove(sortedBamFile)
+    except:
+        return outputLog,"ERROR: Short reads unsuccessfully mapped to reference"
+    
     #Finalizing
     finalBamFile=os.path.join(outputFolder,strainName+".final.bam")
     p=subprocess.run(["samtools", "sort", MDsortedBamFile, "-@",threads,"-o", finalBamFile],stderr=subprocess.PIPE, stdout=subprocess.PIPE, universal_newlines=True)
     outputLog+="COMMAND: "+" ".join(["samtools", "sort", MDsortedBamFile, "-@",threads,"-o", finalBamFile])+"\n\n"
     if p.stderr!="" or p.stdout !="":
         outputLog+="STDERR:\n\n"+p.stderr+"\n\nSTDOUT:\n\n"+p.stdout+"\n\n"
-
+        
     p=subprocess.run(["samtools", "index","-@",threads, finalBamFile],stderr=subprocess.PIPE, stdout=subprocess.PIPE, universal_newlines=True)
     outputLog+="COMMAND: "+" ".join(["samtools", "index","-@",threads, finalBamFile])+"\n\n"
     if p.stderr!="" or p.stdout !="":
@@ -110,10 +189,6 @@ def shortReadMapping(strainName,R1,R2,reference,outputFolder,threads):
 
     try:
         #Cleaning up
-        os.remove(samFileNoRGPath)
-        os.remove(samFile)
-        os.remove(bamFile)
-        os.remove(sortedBamFile)
         os.remove(MDsortedBamFile)
     except:
         return outputLog,"ERROR: Short reads unsuccessfully mapped to reference"

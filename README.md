@@ -73,11 +73,9 @@ You will have to install the following software before nPhase:
 
 [GATK 4.0](https://github.com/broadinstitute/gatk)
 
-[samtools v1.9](https://github.com/samtools/samtools/tree/1.9)*
+[samtools ≥1.9](https://github.com/samtools/samtools)
 
 [ngmlr](https://github.com/philres/ngmlr)
-
-\*Currently, installing samtools v1.10 or higher will cause an error to occur due to [a bug in the way ngmlr handles MAPQ scores](https://github.com/philres/ngmlr/issues/83).
 
 ### Installation via PyPI
 
@@ -191,7 +189,7 @@ additional arguments potentially required by nphase partial:
                         Path to mapped, sorted short read file in BAM format, ex: /home/phased/Individual_1/Mapped/shortReads/Individual_1.final.bam
   --vcf VCFFILE         Path to VCF file (must be generated with GATK --ploidy=2), ex:/home/phased/Individual_1/VariantCalls/shortReads/Individual.vcf
   --mappedLongReads MAPPEDLONGREADS
-                        Path to mapped long read file in SAM format and should be filtered to keep split reads (flag 260), ex: /home/phased/Individual_1/Mapped/longReads/Individual_1.sorted.sam
+                        Path to mapped long read file in BAM or SAM format (sorted or unsorted, with or without header), ex: /home/phased/Individual_1/Mapped/longReads/Individual_1.sorted.bam
   --longReadPlatform {ont,pacbio}
                         Long read platform, must be 'ont' or 'pacbio'
   --R1 SHORTREADFILE_R1

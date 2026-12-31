@@ -1,0 +1,210 @@
+name: Release & Publish
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "bin/**"
+      - "setup.py"
+      - "pyproject.toml"
+      - "conda-recipe/**"
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Release version ('auto' promotes latest develop version or bumps if none; patch/minor/major force a bump; 'none' republishes current version)"
+        required: true
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - patch
+          - minor
+          - major
+          - none
+
+concurrency:
+  group: release-and-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  tag-release:
+    name: Tag & create GitHub Release
+    if: github.repository == 'OmarOakheart/nPhase' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.bump != 'none'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      should_publish: ${{ steps.decide.outputs.should_publish }}
+      tag: ${{ steps.decide.outputs.tag }}
+      version: ${{ steps.decide.outputs.version }}
+
+    steps:
+      - name: Verify running on master branch
+        env:
+          CURRENT_REF: ${{ github.ref }}
+        run: |
+          if [ "$CURRENT_REF" != "refs/heads/master" ]; then
+            echo "ERROR: Automated releases must be run from refs/heads/master (got '$CURRENT_REF')." >&2
+            exit 1
+          fi
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Decide next release version
+        id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          MANUAL_BUMP: ${{ inputs.bump }}
+        run: python .github/scripts/release.py decide
+
+      - name: Create git tag and GitHub Release
+        if: steps.decide.outputs.should_publish == 'true'
+        env:
+          NEW_TAG: ${{ steps.decide.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${NEW_TAG}" -m "Release ${NEW_TAG}"
+          git push origin "${NEW_TAG}"
+          gh release create "${NEW_TAG}" --title "${NEW_TAG}" --generate-notes
+
+  build:
+    needs: [tag-release]
+    if: github.repository == 'OmarOakheart/nPhase' && always() && ((needs.tag-release.result == 'success' && needs.tag-release.outputs.should_publish == 'true') || needs.tag-release.result == 'skipped')
+    runs-on: ubuntu-latest
+    outputs:
+      ref: ${{ steps.resolve-ref.outputs.ref }}
+      version: ${{ steps.wheel-version.outputs.version }}
+
+    steps:
+      - name: Resolve git ref to build
+        id: resolve-ref
+        env:
+          BUMP_TAG: ${{ needs.tag-release.outputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          GITHUB_REF_VAL: ${{ github.ref }}
+        run: |
+          if [ -n "$BUMP_TAG" ]; then
+            REF="refs/tags/${BUMP_TAG}"
+            EXPECTED_TAG="$BUMP_TAG"
+          elif [ "$EVENT_NAME" = "release" ]; then
+            REF="$GITHUB_REF_VAL"
+            EXPECTED_TAG="$RELEASE_TAG"
+          else
+            REF="$GITHUB_REF_VAL"
+            EXPECTED_TAG=""
+          fi
+          echo "ref=${REF}" >> "$GITHUB_OUTPUT"
+          echo "expected_tag=${EXPECTED_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.resolve-ref.outputs.ref }}
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build and check tools
+        run: python -m pip install --upgrade pip build twine
+
+      - name: Build wheel and source distribution
+        run: python -m build
+
+      - name: Validate distribution metadata
+        run: python -m twine check dist/*
+
+      - name: Extract and verify built wheel version
+        id: wheel-version
+        env:
+          EXPECTED_TAG: ${{ steps.resolve-ref.outputs.expected_tag }}
+        run: python .github/scripts/release.py check-wheel
+
+      - name: Upload built distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-package-distributions
+          path: dist/
+
+  publish:
+    name: Publish distribution to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi-auto
+      url: https://pypi.org/p/nPhase
+    permissions:
+      id-token: write
+
+    steps:
+      - name: Download built distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: python-package-distributions
+          path: dist/
+
+      - name: Publish package distributions to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+
+  publish-conda:
+    name: Build and publish Conda package (oakheart)
+    needs: build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -el {0}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.ref }}
+          fetch-depth: 0
+
+      - name: Set up Miniforge
+        uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          auto-update-conda: false
+          activate-environment: ""
+          channels: conda-forge,bioconda
+          channel-priority: flexible
+
+      - name: Install conda-build and anaconda-client
+        run: conda install -y -n base conda-build anaconda-client
+
+      - name: Set package version from built wheel
+        env:
+          WHEEL_VERSION: ${{ needs.build.outputs.version }}
+        run: echo "NPHASE_VERSION=${WHEEL_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Build and test Conda package
+        run: conda build conda-recipe -c conda-forge -c bioconda --output-folder conda-bld
+
+      - name: Upload package to oakheart Anaconda channel
+        env:
+          ANACONDA_API_TOKEN: ${{ secrets.ANACONDA_API_TOKEN }}
+        run: |
+          if [ -z "$ANACONDA_API_TOKEN" ]; then
+            echo "ERROR: ANACONDA_API_TOKEN secret is not set. Add it in GitHub repository Settings -> Secrets and variables -> Actions." >&2
+            exit 1
+          fi
+          anaconda -t "$ANACONDA_API_TOKEN" upload --user oakheart --skip-existing conda-bld/noarch/nphase-*

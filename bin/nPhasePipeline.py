@@ -6,6 +6,8 @@ import bin.nPhasePipelineFunctions as nPhaseFunctions
 import bin.nPhase as phaseTool
 import bin.nPhaseCleaning as cleaningTool
 
+from bin import __version__
+
 def updateLog(logFilePath,logText):
     logFile=open(logFilePath,"a")
     logFile.write(logText)
@@ -290,9 +292,8 @@ def partialPipeline(args):
     #Create folder structure
     basePath=os.path.join(args.outputFolder,args.strainName)
     mappedShortReadPath=os.path.join(basePath,"Mapped","shortReads")
-    if args.mappedLongReads=="noMapped":
-        mappedLongReadPath=os.path.join(basePath,"Mapped","longReads")
-        allPaths.append(mappedLongReadPath)
+    mappedLongReadPath=os.path.join(basePath,"Mapped","longReads")
+    allPaths.append(mappedLongReadPath)
     variantCalledShortReadPath=os.path.join(basePath,"VariantCalls","shortReads")
     variantCalledLongReadPath=os.path.join(basePath,"VariantCalls","longReads")
     overlapPath=os.path.join(basePath,"Overlaps")
@@ -339,12 +340,14 @@ def partialPipeline(args):
     #Pre-process long reads#
     ########################
 
-    #Map long reads to reference
+    #Map or normalize long reads to reference
+    splitReadFlag="260" #This flag allows split reads
     if args.mappedLongReads=="noMapped":
-        splitReadFlag="260" #This flag allows split reads
         outputLog,systemMessage=nPhaseFunctions.longReadMapping(args.strainName,args.longReadFile,args.reference,mappedLongReadPath,splitReadFlag,args.longReadPlatform,args.threads)
-        print(systemMessage)
-        updateLog(fullLogPath,outputLog)
+    else:
+        outputLog,systemMessage=nPhaseFunctions.processMappedLongReads(args.strainName,args.mappedLongReads,args.reference,mappedLongReadPath,splitReadFlag,args.threads,removeInput=False)
+    print(systemMessage)
+    updateLog(fullLogPath,outputLog)
 
 
     #########################
@@ -446,10 +449,7 @@ def partialPipeline(args):
     print("Extracted heterozygous SNP info based on short read VCF")
 
     #Reduce long reads to their heterozygous SNPs
-    if args.mappedLongReads=="noMapped":
-        cleanLongReadSamFile=os.path.join(mappedLongReadPath,args.strainName+".sorted.sam")
-    else:
-        cleanLongReadSamFile=args.mappedLongReads
+    cleanLongReadSamFile=os.path.join(mappedLongReadPath,args.strainName+".sorted.sam")
     minQ=0.01   # Currently
     minMQ=0     # Not
     minAln=0.5  # Used
@@ -519,7 +519,7 @@ def cleaning(args):
 
 def main():
     parser=argparse.ArgumentParser(prog="nPhase",description='Full ploidy agnostic phasing pipeline',add_help=False)
-    parser.add_argument('--version',action='version',version='%(prog)s 1.2.0')
+    parser.add_argument('--version',action='version',version=f'%(prog)s {__version__}')
 
     #CREATING SEPARATE MODES
     subparsers = parser.add_subparsers(help="selecting 'pipeline' will run through all of the steps, 'nPhase' will only perform the phasing operation, 'partial' will only perform part of the pipeline, 'cleaning' will run automated cleaning steps on nPhase results",dest='command')
@@ -556,7 +556,7 @@ def main():
     #PARTIAL PIPELINE SPECIFIC ARGUMENTS
     required_c.add_argument('--mappedShortReads', dest='mappedShortReads', default="noMapped",help='Path to mapped, sorted short read file in BAM format, ex: /home/phased/Individual_1/Mapped/shortReads/Individual_1.final.bam')
     required_c.add_argument('--vcf',dest='vcfFile',default="noVCF",help="Path to VCF file (must be generated with GATK --ploidy=2), ex:/home/phased/Individual_1/VariantCalls/shortReads/Individual.vcf")
-    required_c.add_argument('--mappedLongReads', dest='mappedLongReads', default="noMapped",help='Path to mapped long read file in SAM format and should be filtered to keep split reads (flag 260), ex: /home/phased/Individual_1/Mapped/longReads/Individual_1.sorted.sam')
+    required_c.add_argument('--mappedLongReads', dest='mappedLongReads', default="noMapped",help='Path to mapped long read file in BAM or SAM format (sorted or unsorted, with or without header), ex: /home/phased/Individual_1/Mapped/longReads/Individual_1.sorted.bam')
     required_c.add_argument('--longReadPlatform', dest='longReadPlatform',default="noLRMapping",choices=['ont','pacbio'],help="Long read platform, must be 'ont' or 'pacbio'")
     required_c.add_argument('--R1', dest='shortReadFile_R1',default="noSRMapping",help='Path to paired end short read FastQ file #1, ex: /home/shortReads/Individual_1_R1.fastq.gz')
     required_c.add_argument('--R2', dest='shortReadFile_R2',default="noSRMapping",help='Path to paired end short read FastQ file #2, ex: /home/shortReads/Individual_1_R2.fastq.gz')

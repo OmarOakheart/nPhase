@@ -1,0 +1,56 @@
+{% set name = "nPhase" %}
+{% set version = environ.get("NPHASE_VERSION") or "0.0.0.dev0" %}
+
+package:
+  name: {{ name|lower }}
+  version: {{ version }}
+
+source:
+  path: ..
+
+build:
+  noarch: python
+  number: 0
+  entry_points:
+    - nphase = bin.nPhasePipeline:main
+  script: SETUPTOOLS_SCM_PRETEND_VERSION={{ version }} {{ PYTHON }} -m pip install . --no-deps --no-build-isolation -vv
+
+requirements:
+  host:
+    - python >=3.8
+    - pip
+    - setuptools >=61
+    - setuptools-scm >=8
+  run:
+    - python >=3.8
+    - plotnine >=0.7.1
+    - sortedcontainers
+    - pandas
+    - matplotlib-base
+    - samtools >=1.9
+    - ngmlr
+    - gatk4
+    - bwa
+
+test:
+  imports:
+    - bin.nPhase
+    - bin.nPhasePipeline
+    - bin.nPhaseCleaning
+    - bin.nPhasePipelineFunctions
+  commands:
+    - nphase --version
+    - nphase --help
+
+about:
+  home: https://github.com/OmarOakheart/nPhase
+  license: GPL-3.0-or-later
+  license_family: GPL3
+  license_file: LICENSE
+  summary: nPhase is a command line ploidy agnostic phasing pipeline and algorithm which phases samples of any ploidy with sequence alignment of long and short read data to a reference sequence.
+  doc_url: https://github.com/OmarOakheart/nPhase/blob/master/README.md
+  dev_url: https://github.com/OmarOakheart/nPhase
+
+extra:
+  recipe-maintainers:
+    - OmarOakheart

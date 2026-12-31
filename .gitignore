@@ -1,0 +1,10 @@
+dist/
+build/
+conda-bld/
+*.egg-info/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+bin/_version.py
+test-plots/
+test-results/
