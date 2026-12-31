@@ -184,6 +184,7 @@ jobs:
         with:
           miniforge-version: latest
           auto-update-conda: false
+          activate-environment: ""
           channels: conda-forge,bioconda
           channel-priority: flexible
 
