@@ -28,7 +28,7 @@ nPhase is a ploidy agnostic tool developed in python which predicts the haplotyp
 Conda takes forever to resolve environments, [use mamba or micromamba instead](https://github.com/conda-forge/miniforge). Once installed, you can install nPhase with the following commands:
 
 ```
-micromamba create -n polyploidPhasing -c oakheart nphase -c bioconda
+micromamba create -n polyploidPhasing -c conda-forge -c bioconda -c oakheart nphase
 micromamba activate polyploidPhasing
 ```
 
@@ -57,7 +57,7 @@ Install mamba or micromamba by following the steps [here](https://github.com/con
 Then you can create a new environment and install nPhase with the following commands:
 
 ```
-micromamba create -n polyploidPhasing -c oakheart nphase -c bioconda
+micromamba create -n polyploidPhasing -c conda-forge -c bioconda -c oakheart nphase
 micromamba activate polyploidPhasing
 ```
 

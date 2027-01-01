@@ -189,14 +189,15 @@ def cacheFiller(queue,outQueue,minOvl,minSim):
                     else:
                         localCache[otherKey]["similarities"][cacheKey] = similarity
 
-def startCacheFillers(queue, outQueue, cachedSimilarityQueue, cachedSimilarities, minOvl, minSim, threadNumber):
+def startCacheFillers(queue, outQueue, cachedSimilarityQueue, cachedSimilarities, minOvl, minSim, threadNumber, mpContext=None):
+    ctx = mpContext if mpContext is not None else multiprocessing.get_context("fork")
     allProcesses = list()
     for thread in range(0, threadNumber-1):
-        cacheFiller_p = multiprocessing.Process(target=cacheFiller, args=((queue),(outQueue),(minOvl),(minSim),))
+        cacheFiller_p = ctx.Process(target=cacheFiller, args=((queue),(outQueue),(minOvl),(minSim),))
         cacheFiller_p.daemon = True
         cacheFiller_p.start()
         allProcesses.append(cacheFiller_p)
-    cacheMerger_p=multiprocessing.Process(target=cacheMerger, args=((outQueue),(cachedSimilarityQueue),(cachedSimilarities),))
+    cacheMerger_p=ctx.Process(target=cacheMerger, args=((outQueue),(cachedSimilarityQueue),(cachedSimilarities),))
     cacheMerger_p.daemon = True
     cacheMerger_p.start()
     allProcesses.append(cacheMerger_p)
@@ -229,13 +230,16 @@ def clusterInterlockChimera(minOvl,readIDict,maxID,minLen,minSim,contextDepths,n
 
     batchSize=50000
 
+    #Use explicit fork context because Linux defaults to forkserver in Python 3.14+
+    ctx = multiprocessing.get_context("fork")
+
     #Create a queue for all the combinations
-    combinationQueue = multiprocessing.Queue(maxsize=3*threadNumber)
-    localSimilarityDictQueue = multiprocessing.Queue()
-    cachedSimilarityQueue=multiprocessing.Queue()
+    combinationQueue = ctx.Queue(maxsize=3*threadNumber)
+    localSimilarityDictQueue = ctx.Queue()
+    cachedSimilarityQueue=ctx.Queue()
 
     #Start the cache filling processes up before filling up the queue
-    allProcesses=startCacheFillers(combinationQueue, localSimilarityDictQueue, cachedSimilarityQueue, cachedSimilarities, minOvl, minSim, threadNumber)
+    allProcesses=startCacheFillers(combinationQueue, localSimilarityDictQueue, cachedSimilarityQueue, cachedSimilarities, minOvl, minSim, threadNumber, mpContext=ctx)
     allCacheFillers=allProcesses[0:-1]
     cacheMergerProcess=allProcesses[-1]
 

@@ -2,6 +2,7 @@ import gzip
 import hashlib
 import io
 import json
+import multiprocessing
 import os
 import shutil
 import sys
@@ -336,6 +337,46 @@ def test_quality_report_formats_deltas():
 
 def test_cluster_interlock_chimera_small_batch():
     """Regression test for Issue #30: datasets with < 50,000 read pairs must still cluster."""
+    hap_a_snps = [f"chr1:{pos}=A" for pos in range(100, 1300, 100)]
+    hap_b_snps = [f"chr1:{pos}=T" for pos in range(100, 1300, 100)]
+    reads = {
+        "rA1": hap_a_snps,
+        "rA2": hap_a_snps,
+        "rB1": hap_b_snps,
+        "rB2": hap_b_snps,
+    }
+    context_depths = {}
+    read_i_dict = {}
+    for rname, snps in reads.items():
+        read_i_dict[rname] = {}
+        for snp in snps:
+            pos, base = snp.split("=")
+            context_depths.setdefault(snp, {frozenset([snp]): 10})
+            read_i_dict[rname][pos] = {"demo": {base: 1.0}, "stats": {"total": 10, "N": 1}}
+
+    _, result_clusters = clusterInterlockChimera(
+        minOvl=0.1,
+        readIDict=read_i_dict,
+        maxID=0.05,
+        minLen=0,
+        minSim=0.01,
+        contextDepths=context_depths,
+        nPairs=1,
+        threadNumber=2,
+    )
+    grouped_reads = sorted(sorted(info["names"]) for info in result_clusters.values())
+    assert grouped_reads == [["rA1", "rA2"], ["rB1", "rB2"]]
+
+
+def test_cluster_interlock_chimera_uses_fork_context(monkeypatch):
+    """Python 3.14 defaults to forkserver on Linux, which cannot inherit fork globals."""
+
+    def _forbid_default(*args, **kwargs):
+        raise AssertionError("clusterInterlockChimera must use explicit fork context")
+
+    monkeypatch.setattr(multiprocessing, "Process", _forbid_default)
+    monkeypatch.setattr(multiprocessing, "Queue", _forbid_default)
+
     hap_a_snps = [f"chr1:{pos}=A" for pos in range(100, 1300, 100)]
     hap_b_snps = [f"chr1:{pos}=T" for pos in range(100, 1300, 100)]
     reads = {
