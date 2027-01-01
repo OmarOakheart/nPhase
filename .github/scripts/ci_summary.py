@@ -32,7 +32,9 @@ def render_summary(items: list) -> str:
     all_match_golden = all(item["matches_golden"] for item in items)
 
     lines = ["### SaCe_Chr2 Phasing Quality Summary", ""]
-    lines.append("**Status:** Matches golden baseline" if all_match_golden else "**Status:** Differs from golden baseline")
+    lines.append(
+        "**Status:** Matches golden baseline" if all_match_golden else "**Status:** Differs from golden baseline"
+    )
 
     if len(items) == 1:
         lines.append(f"**Consistency:** Ran on Python {versions}.")
