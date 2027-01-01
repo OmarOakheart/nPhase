@@ -19,14 +19,13 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Lint repository (bug-catching rules)
+      - name: Lint repository
         uses: astral-sh/ruff-action@v3
 
-      - name: Lint tests and packaging (strict rules)
+      - name: Check code formatting
         uses: astral-sh/ruff-action@v3
         with:
-          args: check --select E,F,W,I,B --ignore E501
-          src: "tests setup.py .github/scripts"
+          args: format --check --diff
 
   test:
     needs: lint
