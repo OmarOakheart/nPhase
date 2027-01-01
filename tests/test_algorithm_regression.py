@@ -2,6 +2,7 @@ import gzip
 import hashlib
 import io
 import json
+import multiprocessing
 import os
 import shutil
 import sys
@@ -298,9 +299,7 @@ def _write_metrics_json(
     metrics_path = os.environ.get("NPHASE_TEST_METRICS_FILE")
     if not metrics_path:
         return
-    fingerprint = hashlib.sha256(
-        json.dumps(sorted(file_digests.items()), sort_keys=True).encode("utf-8")
-    ).hexdigest()
+    fingerprint = hashlib.sha256(json.dumps(sorted(file_digests.items()), sort_keys=True).encode("utf-8")).hexdigest()
     payload = {
         "python_version": f"{sys.version_info.major}.{sys.version_info.minor}",
         "actual": actual,
@@ -336,6 +335,46 @@ def test_quality_report_formats_deltas():
 
 def test_cluster_interlock_chimera_small_batch():
     """Regression test for Issue #30: datasets with < 50,000 read pairs must still cluster."""
+    hap_a_snps = [f"chr1:{pos}=A" for pos in range(100, 1300, 100)]
+    hap_b_snps = [f"chr1:{pos}=T" for pos in range(100, 1300, 100)]
+    reads = {
+        "rA1": hap_a_snps,
+        "rA2": hap_a_snps,
+        "rB1": hap_b_snps,
+        "rB2": hap_b_snps,
+    }
+    context_depths = {}
+    read_i_dict = {}
+    for rname, snps in reads.items():
+        read_i_dict[rname] = {}
+        for snp in snps:
+            pos, base = snp.split("=")
+            context_depths.setdefault(snp, {frozenset([snp]): 10})
+            read_i_dict[rname][pos] = {"demo": {base: 1.0}, "stats": {"total": 10, "N": 1}}
+
+    _, result_clusters = clusterInterlockChimera(
+        minOvl=0.1,
+        readIDict=read_i_dict,
+        maxID=0.05,
+        minLen=0,
+        minSim=0.01,
+        contextDepths=context_depths,
+        nPairs=1,
+        threadNumber=2,
+    )
+    grouped_reads = sorted(sorted(info["names"]) for info in result_clusters.values())
+    assert grouped_reads == [["rA1", "rA2"], ["rB1", "rB2"]]
+
+
+def test_cluster_interlock_chimera_uses_fork_context(monkeypatch):
+    """Python 3.14 defaults to forkserver on Linux, which cannot inherit fork globals."""
+
+    def _forbid_default(*args, **kwargs):
+        raise AssertionError("clusterInterlockChimera must use explicit fork context")
+
+    monkeypatch.setattr(multiprocessing, "Process", _forbid_default)
+    monkeypatch.setattr(multiprocessing, "Queue", _forbid_default)
+
     hap_a_snps = [f"chr1:{pos}=A" for pos in range(100, 1300, 100)]
     hap_b_snps = [f"chr1:{pos}=T" for pos in range(100, 1300, 100)]
     reads = {
@@ -417,10 +456,7 @@ def test_sa_ce_chr2_matches_golden(tmp_path: Path):
         discordance_path,
     )
     actual_clusters = _canonical_clusters(cluster_reads_path, variants_path)
-    actual_digests = {
-        suffix: _canonical_digest(phased_dir / f"{prefix}_{suffix}")
-        for suffix in golden["file_digests"]
-    }
+    actual_digests = {suffix: _canonical_digest(phased_dir / f"{prefix}_{suffix}") for suffix in golden["file_digests"]}
     actual_phased_simple = _canonical_phased_simple_lines(phased_simple_path)
     actual_cov_vis = _canonical_cov_vis_lines(cov_vis_path)
 
@@ -440,7 +476,9 @@ def test_sa_ce_chr2_matches_golden(tmp_path: Path):
         golden = updated_golden
         print(f"\nUpdated golden baseline: {GOLDEN_FILE}")
 
-    plots_dir = Path(os.environ["NPHASE_TEST_PLOTS_DIR"]) if os.environ.get("NPHASE_TEST_PLOTS_DIR") else tmp_path / "Plots"
+    plots_dir = (
+        Path(os.environ["NPHASE_TEST_PLOTS_DIR"]) if os.environ.get("NPHASE_TEST_PLOTS_DIR") else tmp_path / "Plots"
+    )
     plots_dir.mkdir(parents=True, exist_ok=True)
     phased_plot_path = plots_dir / f"{strain}_phasedVis.png"
     coverage_plot_path = plots_dir / f"{strain}_coverageVis.png"
@@ -463,9 +501,7 @@ def test_sa_ce_chr2_matches_golden(tmp_path: Path):
     print("\n" + report)
 
     expected_clusters = golden["clusters"]
-    matches_golden = (
-        actual_clusters == expected_clusters and actual_digests == golden["file_digests"]
-    )
+    matches_golden = actual_clusters == expected_clusters and actual_digests == golden["file_digests"]
     _write_metrics_json(actual_metrics, golden["metrics"], actual_digests, matches_golden)
 
     assert len(actual_clusters) == len(expected_clusters), (

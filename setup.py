@@ -14,11 +14,7 @@ setuptools.setup(
     long_description=long_description,
     long_description_content_type="text/markdown",
     url="https://github.com/OmarOakheart/nPhase",
-    entry_points = {
-        'console_scripts': [
-            'nphase = bin.nPhasePipeline:main'
-        ]
-    },
+    entry_points={"console_scripts": ["nphase = bin.nPhasePipeline:main"]},
     packages=setuptools.find_packages(exclude=["tests", "tests.*", "conda-recipe", "conda-recipe.*"]),
     install_requires=["plotnine", "sortedcontainers", "pandas", "matplotlib"],
     classifiers=[
@@ -26,8 +22,7 @@ setuptools.setup(
         "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
         "Operating System :: OS Independent",
         "Development Status :: 5 - Production/Stable",
-        "Topic :: Scientific/Engineering :: Bio-Informatics"
+        "Topic :: Scientific/Engineering :: Bio-Informatics",
     ],
-    python_requires='>=3.8',
+    python_requires=">=3.8",
 )
-

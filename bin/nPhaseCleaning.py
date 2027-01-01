@@ -1,17 +1,22 @@
-import itertools
-import sortedcontainers
-import random
-import os
 import glob
+import itertools
+import os
+import random
+
+import sortedcontainers
+
 import bin.nPhasePipelineFunctions as nPhaseFunctions
 
 
-def nPhaseCleaning(nPhaseResultFolder, longReadFilePath, strainPrefix, percentKept=98, maxDiscordance=0, deduplicate=True, FFBool=False):
+def nPhaseCleaning(
+    nPhaseResultFolder, longReadFilePath, strainPrefix, percentKept=98, maxDiscordance=0, deduplicate=True, FFBool=False
+):
     percentKept = 1 - (percentKept / 100)
 
     readClusterPath = glob.glob(os.path.join(nPhaseResultFolder, "Phased", "*clusterReadNames.tsv"))[0]
-    knownHetFile = glob.glob(os.path.join(nPhaseResultFolder, "VariantCalls", "shortReads", "*.hetSNPs.vcf"))[0]
-    readSNPsPath = glob.glob(os.path.join(nPhaseResultFolder, "VariantCalls", "longReads", "*.hetPositions.SNPxLongReads.validated.tsv"))[0]
+    readSNPsPath = glob.glob(
+        os.path.join(nPhaseResultFolder, "VariantCalls", "longReads", "*.hetPositions.SNPxLongReads.validated.tsv")
+    )[0]
     outPath = os.path.join(nPhaseResultFolder, "Phased", "Cleaned", strainPrefix)
     os.makedirs(outPath, exist_ok=True)
     os.makedirs(os.path.join(outPath, "cleanFastQ"), exist_ok=True)
@@ -60,7 +65,7 @@ def nPhaseCleaning(nPhaseResultFolder, longReadFilePath, strainPrefix, percentKe
 
     simpleOutPath = os.path.join(outPath, strainPrefix + "_covVis.tsv")
     windowSize = 10000
-    minCov = nPhaseFunctions.generateCoverage(phasedClusterPath, readSNPsPath, simpleOutPath, windowSize)
+    nPhaseFunctions.generateCoverage(phasedClusterPath, readSNPsPath, simpleOutPath, windowSize)
 
     nPhaseFunctions.generateCoverageVis(simpleOutPath, datavisPath)
 
@@ -145,10 +150,10 @@ def calculateDiscordance(cluster):
         discordanceDict[pos].setdefault(base, 0)
         discordanceDict[pos][base] += coverage
 
-    for position, bases in discordanceDict.items():
+    for _, bases in discordanceDict.items():
         total = 0
         highest = 0
-        for base, coverage in bases.items():
+        for _, coverage in bases.items():
             total += coverage
             if coverage > highest:
                 highest = coverage
@@ -174,7 +179,6 @@ def identifyOverlap(clusterA, clusterB):
 
 
 def iterativeStitching(clusters, maxDiscordance):
-    readClusters = {}
     minOverlap = 10
     clusterNumber = 1
 
@@ -199,7 +203,9 @@ def iterativeStitching(clusters, maxDiscordance):
 
     print("Similarity index ready")
 
-    print("#Number of clusters\tMerged discordance level\tInitial mean discordance\tDistance from mean\tMerged overlap length")
+    print(
+        "#Number of clusters\tMerged discordance level\tInitial mean discordance\tDistance from mean\tMerged overlap length"
+    )
 
     while len(similarityIndex) > 0:
         highestOverlapLength = similarityIndex[0][1]
@@ -217,17 +223,25 @@ def iterativeStitching(clusters, maxDiscordance):
                 similarityIndex.discard(pair)
             for cluster in clusters.keys():
                 if cluster != "stitched_" + str(clusterNumber):
-                    overlappingRegion = identifyOverlap(clusters[cluster]["SNPs"],
-                                                        clusters["stitched_" + str(clusterNumber)]["SNPs"])
+                    overlappingRegion = identifyOverlap(
+                        clusters[cluster]["SNPs"], clusters["stitched_" + str(clusterNumber)]["SNPs"]
+                    )
                     overlapLength = len(overlappingRegion)
                     if overlapLength > minOverlap:
                         newMergedCluster = mergeClusters(clusters[cluster], clusters["stitched_" + str(clusterNumber)])
                         newScore = calculateDiscordance(newMergedCluster["SNPs"])
                         if newScore < maxDiscordance:
-                            similarityIndex.add([newScore, -overlapLength, (cluster, "stitched_" + str(clusterNumber))])  ##
+                            similarityIndex.add(
+                                [newScore, -overlapLength, (cluster, "stitched_" + str(clusterNumber))]
+                            )  ##
             clusterNumber += 1
-        print(len(clusters), round(lowestScore * 100, 2), round(meanDiscordance * 100, 2),
-              round(meanDiscordance * 100 - lowestScore * 100, 2), -highestOverlapLength)
+        print(
+            len(clusters),
+            round(lowestScore * 100, 2),
+            round(meanDiscordance * 100, 2),
+            round(meanDiscordance * 100 - lowestScore * 100, 2),
+            -highestOverlapLength,
+        )
 
     print("Merging step over")
 
@@ -240,7 +254,7 @@ def filterLowCoverageClusters(clusters, percentKept):
     totalCoverage = 0
     for cluster in clusters.keys():
         clusterCoverage = 0
-        for SNP, coverage in clusters[cluster]["SNPs"].items():  # Maybe only count reads that support the consensus?
+        for _, coverage in clusters[cluster]["SNPs"].items():  # Maybe only count reads that support the consensus?
             clusterCoverage += coverage
         # calculate total coverage
         totalCoverage += clusterCoverage
@@ -299,7 +313,7 @@ def identifyGaps(filteredClusters, readSNPs, minGapLen):
         for tinyGap in tinyGapNames:
             del gapPositionDict[tinyGap]
 
-        for gap, allGaps in gapPositionDict.items():
+        for _, allGaps in gapPositionDict.items():
             allGaps = [int(SNP.split(":")[1]) for SNP in allGaps]
             allGaps.sort()
 
@@ -308,7 +322,7 @@ def identifyGaps(filteredClusters, readSNPs, minGapLen):
         clusterPositionDict = {}
         for cluster in filteredClusters.keys():
             clusterPositions = []
-            for SNP, coverage in filteredClusters[cluster]["SNPs"].items():
+            for SNP, _ in filteredClusters[cluster]["SNPs"].items():
                 clusterPositions.append(SNP.split("=")[0])
             clusterPositionDict[cluster] = set(clusterPositions)
         # Now identify, for each gap, every single cluster that overlaps with it.
@@ -320,8 +334,9 @@ def identifyGaps(filteredClusters, readSNPs, minGapLen):
                 overlap = gapPositions & clusterPositions
                 if overlap != set():
                     gapOverlapDict[gap].append((len(overlap), cluster))
-                if overlap == set() and list(clusterPositions)[0].split(":")[
-                    0] == chromosome:  # If the cluster's in the right chromosome, doesn't overlap the gap
+                if (
+                    overlap == set() and list(clusterPositions)[0].split(":")[0] == chromosome
+                ):  # If the cluster's in the right chromosome, doesn't overlap the gap
                     mergeCandidates.append((len(overlap), cluster))
             gapOverlapDict[gap].sort(reverse=True)
             mergeCandidates.sort(reverse=True)
@@ -362,7 +377,7 @@ def identifyGaps(filteredClusters, readSNPs, minGapLen):
                 lowestCandidate = None
                 lowestCluster = None
 
-                for candidateLength, candidate in mergeCandidates:
+                for _, candidate in mergeCandidates:
                     # Test every combination of candidate and remaining cluster
 
                     # Calculate discordance
@@ -532,7 +547,7 @@ def minimizeRegionDiscordance(includedReads, readSNPs):
 
 def getConsensus(cluster):
     consensusSequence = set()
-    for SNP, bases in cluster.items():
+    for _, bases in cluster.items():
         maxBase = None
         maxCov = 0
         for base, cov in bases.items():
@@ -568,10 +583,10 @@ def getRegionDiscordance(cluster, allowedPositions):
             discordanceDict[pos].setdefault(base, 0)
             discordanceDict[pos][base] += coverage
 
-    for position, bases in discordanceDict.items():
+    for _, bases in discordanceDict.items():
         total = 0
         highest = 0
-        for base, coverage in bases.items():
+        for _, coverage in bases.items():
             total += coverage
             if coverage > highest:
                 highest = coverage
@@ -590,6 +605,7 @@ def getRegionDiscordance(cluster, allowedPositions):
 # That means identify the read that fucks the most with the system, then remove it, then see where it fits best
 # Once a read has been moved, it's "safe" and even if placed back in the cluster gets ignored
 # Then in the end either you get rid of a cluster or you make it more likely to be stitched back in.
+
 
 def makeVariantsFile(stitchedClusters, filePath):
     variantFileText = ""
@@ -612,6 +628,7 @@ def makeVariantsFile(stitchedClusters, filePath):
     variantFile = open(filePath, "w")
     variantFile.write(variantFileText)
     variantFile.close()
+
 
 def makeClusterReadFile(stitchedClusters, filePath):
     variantFileText = ""
